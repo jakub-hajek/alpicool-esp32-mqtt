@@ -20,20 +20,14 @@ public:
 
   void onResult(NimBLEAdvertisedDevice *advertisedDevice)
   {
-    bool fridgefound = !fridge->getActive() || fridge->isConnected();
-
-    if (!fridgefound && advertisedDevice->getAddress().toString() == FRIDGE_BLE_ADDRESS )
-    {
-      ESP_LOGI(MODULE, "Found Fridge service");
-      fridge->setServer(advertisedDevice);
-      fridge->setDoConnect(true);
-      fridgefound = true;
+    if (!advertisedDevice->getAddress().equals(NimBLEAddress(FRIDGE_BLE_ADDRESS))) {
+        return;
     }
 
-    if (fridgefound)
-    {
-      BLEDevice::getScan()->stop();
-    }
+    ESP_LOGI(MODULE, "Found Fridge service");
+    fridge->setServer(advertisedDevice);
+    fridge->setDoConnect(true);    
+    BLEDevice::getScan()->stop();
   }
 };
 
@@ -48,8 +42,8 @@ Blescanner::Blescanner(Fridge *pfridge)
 
   BLEScan *scan = BLEDevice::getScan();
   scan->setActiveScan(true);
-  scan->setInterval(1000); // in Msec
-  scan->setWindow(500);
+  scan->setInterval(500); // in Msec
+  scan->setWindow(100);
   scan->setAdvertisedDeviceCallbacks(new AdvertisedDeviceCallbacks(fridge));
   loop();
 }
