@@ -35,7 +35,7 @@ struct __attribute__((packed)) Settings {
 const uint8_t dataLenStatusReport = 0x15;
 const uint8_t cmdCodeStatusReport = 0x1;
 
-struct __attribute__((packed)) StatusReport {
+struct StatusReport {
     uint16_t Preamble = 0;
     uint8_t DataLen;
     uint8_t CommandCode;
@@ -75,7 +75,7 @@ struct __attribute__((packed)) StatusReport {
         }
         return true;
     }
-};
+} __attribute__((packed));
 
 const int8_t dataLenSetTemp = 0x4;
 const int8_t cmdCodeSetTemp = 0x5;
