@@ -1,8 +1,6 @@
 #include "ble_scanner.h"
 #include "config/config.h"
 
-// fridge ff:22:12:07:01:b4
-
 static const char *MODULE = "BLE_SCANNER";
 
 class AdvertisedDeviceCallbacks : public NimBLEAdvertisedDeviceCallbacks
