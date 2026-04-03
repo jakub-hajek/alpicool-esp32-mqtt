@@ -21,20 +21,29 @@ static void notifyCallback(BLERemoteCharacteristic *remoteCharacteristic, uint8_
 {
     ack_received = true;
 
-    if (length >= sizeof(struct StatusReport)) {
+    char hex[97];
+    int dump_len = (length > 32) ? 32 : length;
+    for (int i = 0; i < dump_len; i++) sprintf(hex + i * 3, "%02x ", data[i]);
+    hex[dump_len * 3] = '\0';
+    Serial.printf("[FRIDGE] Notify %d bytes: %s\n", length, hex);
+
+    if (length >= 18) {
         struct StatusReport * r = (struct StatusReport *) data;
         last_status_report = *r;
 
-        log_i("Temp: %i | Set: %i | Volts: %i.%iV",
-              r->Sensors.Temp, r->Settings.TempSet, r->Sensors.InputV1, r->Sensors.InputV2);
+        Serial.printf("[FRIDGE] Parsed >> Temp:%d Set:%d V:%d.%dV On:%d Eco:%d\n",
+              r->Sensors.Temp, r->Settings.TempSet,
+              r->Sensors.InputV1, r->Sensors.InputV2,
+              r->Settings.On, r->Settings.EcoMode);
 
         DataModel::getInstance().fridge_data.actual_temperature = 1.0f * r->Sensors.Temp;
         DataModel::getInstance().fridge_data.desired_temperature = 1.0f * r->Settings.TempSet;
         DataModel::getInstance().fridge_data.voltage = 1.0f * r->Sensors.InputV1 + 0.1f * r->Sensors.InputV2;
         DataModel::getInstance().fridge_data.eco = r->Settings.EcoMode;
         DataModel::getInstance().fridge_data.on = r->Settings.On;
+        DataModel::getInstance().fridge_data.data_valid = true;
     } else {
-        log_i("Handshake ack received (%d bytes)", length);
+        Serial.printf("[FRIDGE] Short notification (%d bytes)\n", length);
     }
 }
 
@@ -95,6 +104,7 @@ void Fridge::ondisconnect() {
     ack_received = false;
     last_status_report.Header = 0; 
     DataModel::getInstance().fridge_data.voltage = 0;
+    DataModel::getInstance().fridge_data.data_valid = false;
 }
 
 // Control methods

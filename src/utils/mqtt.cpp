@@ -43,14 +43,14 @@ void MqttHandler::reconnectMqtt() {
     }
 }
 char * get_json_data(char * ret_buf) {
-  DataModel &dm = DataModel::getInstance();
     DynamicJsonDocument doc(4000);
-    if (DataModel::getInstance().fridge_data.voltage > 0 ) {
-      doc["f_voltage"] = DataModel::getInstance().fridge_data.voltage;
-      doc["f_eco"] = DataModel::getInstance().fridge_data.eco;
-      doc["f_on"] = DataModel::getInstance().fridge_data.on;
-      doc["f_actual_temperature"] = DataModel::getInstance().fridge_data.actual_temperature;
-      doc["f_desired_temperature"] = DataModel::getInstance().fridge_data.desired_temperature;
+    struct fridge_data &fd = DataModel::getInstance().fridge_data;
+    if (fd.data_valid) {
+      doc["f_voltage"] = fd.voltage;
+      doc["f_eco"] = fd.eco;
+      doc["f_on"] = fd.on;
+      doc["f_actual_temperature"] = fd.actual_temperature;
+      doc["f_desired_temperature"] = fd.desired_temperature;
     }
     char output[1000];
     serializeJson(doc, output);
@@ -64,7 +64,10 @@ void MqttHandler::publish(const char * topic, const char * message) {
 
 void MqttHandler::publishData () {
     char buf[1000];
-    client->publish(SENSOR_TOPIC, get_json_data(buf));
+    get_json_data(buf);
+    bool ok = client->publish(SENSOR_TOPIC, buf);
+    Serial.printf("[MQTT] connected=%d publish=%d data=%s\n",
+                  client->connected(), ok, buf);
 }
 
 void MqttHandler::loop() {

@@ -5,8 +5,9 @@ struct fridge_data {
     float actual_temperature = 0;
     float desired_temperature = 0;
     float voltage = 0;
-    bool on;
-    bool eco;
+    bool on = false;
+    bool eco = false;
+    bool data_valid = false;
 };
 
 class DataModel {
