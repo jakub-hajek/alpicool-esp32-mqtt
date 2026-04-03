@@ -3,46 +3,38 @@
 #include "NimBLEDevice.h"
 #include "model/DataModel.h"
 
-static const char * MODULE = "FRIDGE";
+// Tag must match platformio.ini -D TAG="\"ALPICOOL\"" for visibility
+static const char * MODULE = "ALPICOOL"; 
 struct StatusReport last_status_report;
 
-// Standard Alpicool Command Header: 0xFE 0xEF
-// Status Query Command (Ping): 03 + 01 + 02 = Checksum 06
-static const uint8_t pingMessage[] = {0xfe, 0xfe, 0x03, 0x01, 0x02, 0x06};
+static const uint8_t cmd_bind[] = {0xfe, 0xfe, 0x03, 0x00, 0x01, 0xff};
+static const uint8_t cmd_ping[] = {0xfe, 0xfe, 0x03, 0x01, 0x02, 0x00};
 
-// Login/Handshake Command: 03 + 01 + 01 = Checksum 05
-static const uint8_t loginMessage[] = {0xfe, 0xfe, 0x03, 0x01, 0x01, 0x05};
-
-static const uint16_t DELAY_BETWEEN_MESSAGES = 2000;
+static const uint16_t POLLING_INTERVAL = 3500;   // ~3.4s as seen in phone app capture
+static const uint16_t AUTH_TIMEOUT     = 15000;   // fridge takes ~8-10s to auth after first write
+static volatile bool ack_received = false;
 
 /**
  * Handle incoming data notifications from the fridge
  */
 static void notifyCallback(BLERemoteCharacteristic *remoteCharacteristic, uint8_t *data, size_t length, bool isNotify)
 {
-    // Always print raw bytes for debugging
-    Serial.print("[BLE DATA] Raw: ");
-    for (int i = 0; i < length; i++) {
-        Serial.printf("%02X ", data[i]);
-    }
-    Serial.println();
+    ack_received = true;
 
     if (length >= sizeof(struct StatusReport)) {
         struct StatusReport * r = (struct StatusReport *) data;
         last_status_report = *r;
 
-        // Log the parsed values
-        Serial.printf("Temp: %i | Set: %i | Volts: %i.%iV\n",
-                      r->Sensors.Temp, r->Settings.TempSet, r->Sensors.InputV1, r->Sensors.InputV2);
+        log_i("Temp: %i | Set: %i | Volts: %i.%iV",
+              r->Sensors.Temp, r->Settings.TempSet, r->Sensors.InputV1, r->Sensors.InputV2);
 
-        // Update the central DataModel
         DataModel::getInstance().fridge_data.actual_temperature = 1.0f * r->Sensors.Temp;
         DataModel::getInstance().fridge_data.desired_temperature = 1.0f * r->Settings.TempSet;
         DataModel::getInstance().fridge_data.voltage = 1.0f * r->Sensors.InputV1 + 0.1f * r->Sensors.InputV2;
         DataModel::getInstance().fridge_data.eco = r->Settings.EcoMode;
         DataModel::getInstance().fridge_data.on = r->Settings.On;
     } else {
-        Serial.printf("[WARN] Packet too short: %d bytes (Needs %d)\n", length, sizeof(struct StatusReport));
+        log_i("Handshake ack received (%d bytes)", length);
     }
 }
 
@@ -54,33 +46,31 @@ public:
     FridgeClientCallbacks(Fridge *p) : BLEClientCallbacks() { fridge = p; }
 
     void onConnect(BLEClient *client) {
-        ESP_LOGI(MODULE, "Bluetooth Connected");
+        log_i("Bluetooth Connected");
         client->updateConnParams(120, 120, 0, 600);
     }
 
     void onDisconnect(BLEClient *client) {
-        ESP_LOGI(MODULE, "Bluetooth Disconnected");
+        log_i("Bluetooth Disconnected");
         fridge->ondisconnect();
     }
 };
 
 Fridge::Fridge(BLEUUID pserviceUUID, BLEUUID pwriteCharUUID, BLEUUID preadCharUUID)
 {
-    esp_log_level_set(MODULE, ESP_LOG_VERBOSE);
     doConnect = false;
     connected = false;
     active = true;
+    state = STATE_SEND_INIT;
     server = nullptr;
     serviceUUID = pserviceUUID;
     writeCharUUID = pwriteCharUUID;
     readCharUUID = preadCharUUID;
     
-    // Initialize Header to 0 to trigger Login loop
     last_status_report.Header = 0; 
 
     client = BLEDevice::createClient();
     client->setClientCallbacks(new FridgeClientCallbacks(this));
-    client->setConnectionParams(32, 160, 0, 900);
     lastLoop = 0;
     lastMessageMillis = 0;
 }
@@ -101,13 +91,13 @@ void Fridge::connect() { active = true; }
 
 void Fridge::ondisconnect() {
     connected = false;
-    last_status_report.Header = 0; // Reset auth state
+    state = STATE_SEND_INIT;
+    ack_received = false;
+    last_status_report.Header = 0; 
     DataModel::getInstance().fridge_data.voltage = 0;
 }
 
-/**
- * Control methods: Only work once authorized (Header != 0)
- */
+// Control methods
 void Fridge::setEcoMode(bool i) {
     if (!connected || last_status_report.Header == 0) return;
     struct Settings s = last_status_report.Settings;
@@ -135,64 +125,54 @@ void Fridge::setTemperature(int8_t i) {
 }
 
 void Fridge::connectToServer() {
-    ESP_LOGI(MODULE, "Connecting to %s", server->getAddress().toString().c_str());
-    
-    if (!client->connect(server)) {
-        ESP_LOGE(MODULE, "Failed to connect to device");
-        return;
-    }
+    log_i("Connecting to %s", server->getAddress().toString().c_str());
+    if (!client->connect(server)) return;
 
-    NimBLERemoteService *remoteService = client->getService(serviceUUID);
-    if (remoteService == nullptr) {
-        client->disconnect();
-        return;
-    }
+    remoteReadCharacteristic = client->getService(serviceUUID)->getCharacteristic(readCharUUID);   
+    remoteWriteCharacteristic = client->getService(serviceUUID)->getCharacteristic(writeCharUUID); 
 
-    remoteReadCharacteristic = remoteService->getCharacteristic(readCharUUID);
-    remoteWriteCharacteristic = remoteService->getCharacteristic(writeCharUUID);
-
-    // Force subscription to bypass property discovery issues
     if (remoteReadCharacteristic) {
-        if (remoteReadCharacteristic->subscribe(true, notifyCallback)) {
-            ESP_LOGI(MODULE, "Successfully subscribed to fridge notifications");
-        }
-    }
-
-    // Initial Login attempt to trigger the AP prompt
-    if (remoteWriteCharacteristic) {
-        remoteWriteCharacteristic->writeValue(loginMessage, 6, true);
-        ESP_LOGI(MODULE, "Login sent - Check fridge for 'AP' message!");
+        remoteReadCharacteristic->subscribe(true, notifyCallback);
+        delay(200);
     }
 
     connected = true;
-    lastMessageMillis = millis(); 
+    state = STATE_SEND_INIT;
+    ack_received = false;
+    lastMessageMillis = millis();
 }
 
-/**
- * Main state machine loop
- */
-void Fridge::loop()
-{
+void Fridge::loop() {
     lastLoop = millis();
-    if (doConnect) {
-        connectToServer();
-        doConnect = false;
-    }
+    if (doConnect) { connectToServer(); doConnect = false; }
+    if (!connected) return;
 
-    if (connected && (millis() - lastMessageMillis > DELAY_BETWEEN_MESSAGES)) {
+    switch (state) {
+    case STATE_SEND_INIT:
+        log_i("Sending bind command (fefe protocol)");
+        remoteWriteCharacteristic->writeValue(cmd_bind, 6, true);
         lastMessageMillis = millis();
+        state = STATE_WAIT_AUTH;
+        break;
 
-        // If Header is still 0, the fridge hasn't authorized us yet
-        if (last_status_report.Header == 0) {
-            ESP_LOGI(MODULE, "Waiting for Auth... Sending LOGIN. PRESS GEAR BUTTON!");
-            remoteWriteCharacteristic->writeValue(loginMessage, 6, true);
-        } else {
-            // Authorized: Send regular status query
-            if (!remoteWriteCharacteristic->writeValue(pingMessage, 6, true)) {
-                ESP_LOGE(MODULE, "Communication lost. Reconnecting...");
-                disconnect();
-                connect();
-            }
+    case STATE_WAIT_AUTH:
+        if (ack_received) {
+            log_i("Fridge responded, starting status polling");
+            remoteWriteCharacteristic->writeValue(cmd_ping, 6, true);
+            lastMessageMillis = millis();
+            state = STATE_POLLING;
+        } else if (millis() - lastMessageMillis > AUTH_TIMEOUT) {
+            log_i("No response, retrying bind");
+            ack_received = false;
+            state = STATE_SEND_INIT;
         }
+        break;
+
+    case STATE_POLLING:
+        if (millis() - lastMessageMillis > POLLING_INTERVAL) {
+            remoteWriteCharacteristic->writeValue(cmd_ping, 6, true);
+            lastMessageMillis = millis();
+        }
+        break;
     }
 }

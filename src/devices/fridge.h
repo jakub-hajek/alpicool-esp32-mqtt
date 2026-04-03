@@ -3,12 +3,7 @@
 #include "NimBLEDevice.h"
 #include <cstring>
 
-// Change these to match the command header we used in the .cpp
-const uint16_t Preamble = 0xeffe; // Little-endian for 0xFE 0xEF
-const uint16_t StatusPreamble = 0xaa55; // Common Alpicool status header                                      //
-//const uint16_t Preamble = 0xfefe;
-
-const uint16_t ConstPreamble = 0xfefe;
+const uint16_t Preamble = 0xfefe;
 
 struct __attribute__((packed)) Sensors {
     int8_t Temp;
@@ -175,6 +170,12 @@ struct __attribute__((packed)) SetStateCommand {
 };
 
 
+enum FridgeState {
+    STATE_SEND_INIT,
+    STATE_WAIT_AUTH,
+    STATE_POLLING
+};
+
 class Fridge {
 public:
     Fridge(BLEUUID pserviceUUID,  BLEUUID pwriteCharUUID, BLEUUID preadCharUUID);
@@ -203,10 +204,10 @@ private:
     BLEUUID readCharUUID;
     BLERemoteCharacteristic *remoteReadCharacteristic;
     BLEAdvertisedDevice *server;
-    bool kunda = false;
     bool doConnect;
     bool connected;
     bool active;
+    FridgeState state;
     uint32_t lastLoop;
     uint32_t lastMessageMillis;
     BLEClient * client;
