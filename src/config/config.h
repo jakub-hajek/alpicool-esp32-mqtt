@@ -8,9 +8,9 @@
 // mqtt server. "192.168.0.1" also works
 #define  MQTT_SERVER "mymqtt.mydomain.cz"
 //mqtt user. anonynymous mqqt brokers are not supported
-#define  MQTT_USER "mqtt_user"
+#define  MQTT_USER "alpicool"
 //mqtt password
-#define  MQTT_PASSWORD "mqtt_password"
+#define  MQTT_PASSWORD "alpicool_mqtt"
 //Ble adress of the fridge
 #define  FRIDGE_BLE_ADDRESS  "ff:22:12:07:01:b4"
 
